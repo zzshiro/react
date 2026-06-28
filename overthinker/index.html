@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="theme-color" content="#0b0a14" />
+<title>The Overthinker · spiral responsibly</title>
+<style>
+  :root {
+    --bg: #0b0a14;
+    --panel: rgba(20, 18, 34, 0.82);
+    --ink: #ece9ff;
+    --muted: #9a93c4;
+    --line: rgba(150, 140, 220, 0.28);
+    --accent: #8b7bff;
+    font-size: 16px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(1200px 800px at 50% -10%, #1a1733 0%, #0b0a14 60%);
+    color: var(--ink);
+    font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    overscroll-behavior: none;
+  }
+  #app { position: fixed; inset: 0; }
+
+  /* ---------- Canvas (pan/zoom world) ---------- */
+  #stage {
+    position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none;
+  }
+  #stage.dragging { cursor: grabbing; }
+  #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+  #edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+  #edges path { fill: none; stroke: var(--line); stroke-width: 2; transition: stroke .3s; }
+
+  /* ---------- Nodes ---------- */
+  .node {
+    position: absolute; width: 168px; min-height: 60px;
+    transform: translate(-50%, -50%);
+    background: var(--panel);
+    border: 1.5px solid var(--line);
+    border-radius: 16px; padding: 11px 13px;
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 8px 30px rgba(0,0,0,.45);
+    cursor: pointer; user-select: none;
+    animation: pop .35s cubic-bezier(.2,1.3,.4,1) both;
+    transition: border-color .25s, box-shadow .25s, transform .08s;
+  }
+  .node:active { transform: translate(-50%, -50%) scale(.97); }
+  .node .tag {
+    font-size: 10px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 4px; font-weight: 700;
+  }
+  .node .body { font-size: 13.5px; line-height: 1.32; font-weight: 600; }
+  .node.root { width: 230px; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 10px 40px rgba(139,123,255,.35); }
+  .node.root .body { font-size: 15px; }
+  .node.expandable::after {
+    content: "tap to spiral"; position: absolute; bottom: -19px; left: 50%; transform: translateX(-50%);
+    font-size: 9.5px; color: var(--muted); white-space: nowrap; opacity: .7;
+  }
+  .node.loading { opacity: .85; }
+  .node.loading::after { content: "overthinking…"; color: var(--accent); opacity: 1; }
+  .node.dead::after { content: ""; }
+  .node .choice {
+    display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .1em;
+    padding: 1px 7px; border-radius: 999px; margin-bottom: 5px; text-transform: uppercase;
+  }
+  .choice.yes { background: rgba(80,220,160,.18); color: #6ee7b7; }
+  .choice.no  { background: rgba(255,120,120,.18); color: #fda4af; }
+
+  /* depth flavor: calm -> dread -> cosmic */
+  .d1 { --line: rgba(120,180,255,.5); }
+  .d2 { --line: rgba(150,200,255,.45); }
+  .d3 { --line: rgba(255,210,120,.5); }
+  .d4 { --line: rgba(255,160,90,.55); }
+  .d5 { --line: rgba(255,110,110,.6); }
+  .d6 { --line: rgba(220,120,255,.65); }
+  .d7 { --line: rgba(255,120,230,.8); }
+  .node.d5, .node.d6, .node.d7 { animation: pop .35s cubic-bezier(.2,1.3,.4,1) both, jitter 2.4s ease-in-out infinite .35s; }
+  .node.d6, .node.d7 { box-shadow: 0 0 22px rgba(200,120,255,.35), 0 8px 30px rgba(0,0,0,.5); }
+
+  @keyframes pop { from { opacity: 0; transform: translate(-50%,-50%) scale(.6); } to { opacity: 1; transform: translate(-50%,-50%) scale(1); } }
+  @keyframes jitter {
+    0%,100% { rotate: 0deg; } 25% { rotate: .5deg; } 50% { rotate: -.6deg; } 75% { rotate: .4deg; }
+  }
+
+  /* ---------- Top bar ---------- */
+  #topbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; gap: 10px; align-items: center; padding: 14px 14px 0;
+    pointer-events: none;
+  }
+  #topbar > * { pointer-events: auto; }
+  .brand { font-weight: 800; font-size: 15px; letter-spacing: .02em; display: flex; align-items: center; gap: 7px; }
+  .brand small { color: var(--muted); font-weight: 600; font-size: 11px; }
+  .spacer { flex: 1; }
+  .iconbtn {
+    width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font-size: 17px; cursor: pointer;
+    backdrop-filter: blur(8px); display: grid; place-items: center;
+  }
+  .iconbtn:active { transform: scale(.93); }
+
+  /* ---------- Meter ---------- */
+  #meter {
+    position: absolute; top: 60px; left: 14px; z-index: 9;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 8px 11px; backdrop-filter: blur(8px); min-width: 168px;
+  }
+  #meter .lab { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+  #meter .val { font-size: 14px; font-weight: 800; margin-top: 2px; }
+  #meterbar { height: 6px; border-radius: 999px; background: rgba(255,255,255,.08); margin-top: 7px; overflow: hidden; }
+  #meterfill { height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg,#64b5ff,#ffd166,#ff6b6b,#c879ff); transition: width .5s cubic-bezier(.3,1,.4,1); }
+
+  /* ---------- Input dock ---------- */
+  #dock {
+    position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 10;
+    width: min(560px, calc(100% - 28px));
+    display: flex; flex-direction: column; gap: 10px; align-items: center;
+  }
+  #inputrow {
+    display: flex; gap: 8px; width: 100%;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    padding: 7px 7px 7px 14px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  #q {
+    flex: 1; background: transparent; border: 0; outline: 0; color: var(--ink);
+    font: inherit; font-size: 15px; font-weight: 600;
+  }
+  #q::placeholder { color: var(--muted); font-weight: 500; }
+  #go {
+    border: 0; border-radius: 11px; padding: 0 16px; height: 40px; cursor: pointer;
+    background: var(--accent); color: #fff; font-weight: 800; font-size: 14px; white-space: nowrap;
+  }
+  #go:active { transform: scale(.96); }
+  #stopbtn {
+    border: 1px solid rgba(255,110,110,.5); background: rgba(255,80,80,.12); color: #ffb4b4;
+    border-radius: 12px; padding: 9px 16px; font-weight: 800; font-size: 13px; cursor: pointer;
+    letter-spacing: .03em; display: none;
+  }
+  #stopbtn:active { transform: scale(.96); }
+
+  /* ---------- Hint / empty state ---------- */
+  #hint {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 5;
+    text-align: center; color: var(--muted); width: min(420px, 86%); pointer-events: none;
+  }
+  #hint h1 { color: var(--ink); font-size: 26px; margin: 0 0 8px; letter-spacing: -.01em; }
+  #hint p { font-size: 14px; line-height: 1.5; margin: 6px 0; }
+  #hint .ex { color: var(--accent); font-weight: 700; }
+
+  /* ---------- Settings sheet ---------- */
+  #sheet {
+    position: absolute; inset: 0; z-index: 20; display: none;
+    background: rgba(5,4,12,.6); backdrop-filter: blur(4px);
+  }
+  #sheet.open { display: block; }
+  #sheetcard {
+    position: absolute; left: 50%; bottom: 0; transform: translateX(-50%);
+    width: min(520px, 100%); background: #15122a; border: 1px solid var(--line);
+    border-radius: 20px 20px 0 0; padding: 20px 18px calc(22px + env(safe-area-inset-bottom));
+    animation: slideup .3s ease both;
+  }
+  @keyframes slideup { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }
+  #sheetcard h2 { margin: 0 0 4px; font-size: 18px; }
+  #sheetcard p { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 6px 0 14px; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .field label { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+  .field input {
+    background: #0e0c1c; border: 1px solid var(--line); border-radius: 11px; padding: 11px 12px;
+    color: var(--ink); font: inherit; font-size: 14px; outline: 0;
+  }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    background: #0e0c1c; border: 1px solid var(--line); border-radius: 11px; padding: 12px; margin-bottom: 14px; }
+  .toggle .t { font-size: 13.5px; font-weight: 700; }
+  .toggle .s { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .switch { position: relative; width: 46px; height: 27px; flex: none; }
+  .switch input { display: none; }
+  .switch span { position: absolute; inset: 0; background: rgba(255,255,255,.12); border-radius: 999px; transition: .2s; }
+  .switch span::after { content: ""; position: absolute; width: 21px; height: 21px; border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: .2s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(19px); }
+  .sheetbtns { display: flex; gap: 10px; margin-top: 4px; }
+  .sheetbtns button { flex: 1; border: 0; border-radius: 12px; padding: 13px; font: inherit; font-weight: 800; cursor: pointer; }
+  .sheetbtns .save { background: var(--accent); color: #fff; }
+  .sheetbtns .cancel { background: rgba(255,255,255,.08); color: var(--ink); }
+  .mode-pill { font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px; }
+  .mode-pill.ai { background: rgba(139,123,255,.2); color: #c4baff; }
+  .mode-pill.local { background: rgba(255,255,255,.08); color: var(--muted); }
+
+  /* ---------- Toast ---------- */
+  #toast {
+    position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%) translateY(20px);
+    z-index: 30; background: #1c1838; border: 1px solid var(--line); color: var(--ink);
+    padding: 10px 16px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    opacity: 0; transition: .3s; pointer-events: none; max-width: 90%; text-align: center;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div id="world">
+      <svg id="edges"><g id="edgegroup"></g></svg>
+      <div id="nodes"></div>
+    </div>
+  </div>
+
+  <div id="hint">
+    <h1>The Overthinker 🌀</h1>
+    <p>Type a tiny decision. Watch your brain do the rest.</p>
+    <p>Tap any branch to spiral deeper — from <span class="ex">reasonable</span> to <span class="ex">cosmic catastrophe</span>.</p>
+  </div>
+
+  <div id="topbar">
+    <div class="brand">🌀 Overthinker <small id="modepill">· local</small></div>
+    <div class="spacer"></div>
+    <button class="iconbtn" id="recenter" title="Recenter">⊕</button>
+    <button class="iconbtn" id="settingsbtn" title="Settings">⚙</button>
+  </div>
+
+  <div id="meter" style="display:none">
+    <div class="lab">Spiral meter</div>
+    <div class="val" id="meterval">Calm</div>
+    <div id="meterbar"><div id="meterfill"></div></div>
+  </div>
+
+  <div id="dock">
+    <button id="stopbtn">⛔ STOP SPIRALING</button>
+    <div id="inputrow">
+      <input id="q" placeholder="Should I quit my job?" autocomplete="off" />
+      <button id="go">Spiral</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="sheet">
+    <div id="sheetcard">
+      <h2>Settings</h2>
+      <p>The Overthinker works instantly on its own. Add a Claude API key for richer, smarter, funnier branches that actually understand <em>your</em> dilemma.</p>
+      <div class="toggle">
+        <div>
+          <div class="t">AI mode <span id="aistate" class="mode-pill local">off</span></div>
+          <div class="s">Use Claude to generate context-aware branches</div>
+        </div>
+        <label class="switch"><input type="checkbox" id="aitoggle" /><span></span></label>
+      </div>
+      <div class="field">
+        <label for="key">Anthropic API key <span style="color:var(--muted);font-weight:500">(stored only in this browser)</span></label>
+        <input id="key" type="password" placeholder="sk-ant-..." autocomplete="off" />
+      </div>
+      <p style="margin-top:-6px">Your key never leaves your device except in direct calls to Anthropic. Get one at <span class="ex">console.anthropic.com</span>.</p>
+      <div class="sheetbtns">
+        <button class="cancel" id="sheetcancel">Cancel</button>
+        <button class="save" id="sheetsave">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   THE OVERTHINKER
+   A tiny decision goes in. An anxiety-flowchart of escalating, comic
+   absurdity comes out. Tap any branch to spiral one level deeper.
+   Works fully offline (procedural generator). Optional Claude AI mode
+   produces context-aware branches when an API key is provided.
+   ===================================================================== */
+
+/* ----------------------------- State ------------------------------- */
+const State = {
+  nodes: new Map(),     // id -> node
+  rootId: null,
+  seq: 0,
+  maxDepth: 0,
+  dilemma: "",
+  view: { x: 0, y: 0, scale: 1 },
+};
+
+const settings = {
+  ai: localStorage.getItem("ot_ai") === "1",
+  key: localStorage.getItem("ot_key") || "",
+  model: "claude-opus-4-8",
+};
+
+const VGAP = 132, HGAP = 30, NODE_W = 168;
+
+/* ----------------------- Subject extraction ------------------------ */
+// Pull the meat out of "Should I quit my job?" -> "quit my job"
+function subjectOf(q) {
+  let s = q.trim().replace(/[?.!]+$/g, "");
+  s = s.replace(/^(should|do|can|could|would|will|shall|must|ought)\s+(i|we|you|they)\s+/i, "");
+  s = s.replace(/^(is it (ok|okay|fine|bad|wrong|worth it) (to|if i)\s*)/i, "");
+  s = s.replace(/^(i|we)\s+/i, "");
+  return s.trim() || "do the thing";
+}
+// crude "did it / didn't" phrasing
+function actPhrase(subject, did) {
+  return did ? `you ${subject}` : `you don't ${subject}`;
+}
+
+/* ----------------------- Procedural generator ---------------------- */
+// Escalation tiers keyed by the DEPTH of the node being created.
+// Each entry is a list of template functions returning a line.
+const rnd = arr => arr[Math.floor(Math.random() * arr.length)];
+const pick = (...xs) => rnd(xs);
+
+const ABSURD = {
+  small: ["a slightly awkward text","a passive-aggressive email","a vague sense of doom","one (1) raised eyebrow","a knowing look from a coworker","a $4 latte you regret"],
+  weird: ["a group chat exposé","a viral screenshot","your name trending locally","a documentary crew","an unflattering nickname","a cursed LinkedIn post"],
+  big: ["a congressional hearing","the collapse of a mid-size bank","a new public holiday (about you)","a Netflix limited series","civil unrest in three time zones"],
+  cosmic: ["the heat death of the universe","a rip in the space-time continuum","the gods filing a complaint","an alternate timeline where cats rule","the simulation getting patched","reality quietly rebooting"],
+};
+
+const TIERS = {
+  1: [ // yes/no stance — handled specially, but kept for safety
+    (s,did)=> did ? `Fine. You ${s}.` : `Okay, you don't ${s}.`,
+  ],
+  2: [ // immediate, reasonable-ish consequence
+    (s,d)=> d?`At first, it feels great.`:`At first, nothing happens.`,
+    (s,d)=> d?`Someone notices immediately.`:`Someone notices you hesitated.`,
+    (s,d)=> `It leads to ${rnd(ABSURD.small)}.`,
+    (s,d)=> d?`You tell one person. Mistake.`:`You tell no one. Also a mistake.`,
+    (s,d)=> `You overthink it for 40 minutes.`,
+  ],
+  3: [ // personal / social fallout
+    (s,d)=> `Now there's ${rnd(ABSURD.weird)}.`,
+    (s,d)=> `Your mom hears about it somehow.`,
+    (s,d)=> d?`People start "checking in" on you.`:`People assume you've given up.`,
+    (s,d)=> `It becomes a whole personality.`,
+    (s,d)=> `Three friends take sides. Loudly.`,
+  ],
+  4: [ // community / career scale
+    (s,d)=> `Local news runs a segment.`,
+    (s,d)=> `It triggers ${rnd(ABSURD.weird)}.`,
+    (s,d)=> `An expert is quoted disagreeing with you.`,
+    (s,d)=> `Your decision is now a case study.`,
+    (s,d)=> `Strangers have opinions. Strong ones.`,
+  ],
+  5: [ // societal / national
+    (s,d)=> `This sparks ${rnd(ABSURD.big)}.`,
+    (s,d)=> `Economists blame you, specifically.`,
+    (s,d)=> `It's debated in parliament. Twice.`,
+    (s,d)=> `A think tank forms. Its only topic: you.`,
+    (s,d)=> `The stock market dips, then panics.`,
+  ],
+  6: [ // global
+    (s,d)=> `Treaties are signed. Then torn up.`,
+    (s,d)=> `Other countries pick sides over ${rnd(["your text back","your lunch order","this exact moment"])}.`,
+    (s,d)=> `Global supply chains quietly buckle.`,
+    (s,d)=> `Historians mark this as The Turning Point.`,
+    (s,d)=> `The UN holds an emergency session about you.`,
+  ],
+  7: [ // cosmic / dimensional finale
+    (s,d)=> `This triggers ${rnd(ABSURD.cosmic)}.`,
+    (s,d)=> `Conclusion: move to a yurt. Become "Gary".`,
+    (s,d)=> `The timeline splits. Both versions regret it.`,
+    (s,d)=> `Somewhere, a butterfly faints.`,
+    (s,d)=> `Reality files for bankruptcy. You're cc'd.`,
+  ],
+};
+function tierFor(depth){ return TIERS[Math.min(depth, 7)] || TIERS[7]; }
+
+// Generate 3 distinct children lines for a node at `parentDepth`.
+function proceduralBranches(node) {
+  const depth = node.depth + 1;
+  const did = node.did; // did the *path* take the action? rough sentiment
+  const s = State.dilemma;
+  const bank = tierFor(depth);
+  const out = [];
+  const used = new Set();
+  let guard = 0;
+  while (out.length < 3 && guard++ < 40) {
+    const line = rnd(bank)(s, did);
+    if (!used.has(line)) { used.add(line); out.push(line); }
+  }
+  while (out.length < 3) out.push(rnd(tierFor(depth))(s, did));
+  return out;
+}
+
+/* --------------------------- Claude AI ----------------------------- */
+function pathTo(node) {
+  const chain = [];
+  let n = node;
+  while (n) { chain.unshift(n); n = n.parentId ? State.nodes.get(n.parentId) : null; }
+  return chain;
+}
+
+async function aiBranches(node) {
+  const depth = node.depth + 1;
+  const chain = pathTo(node);
+  const path = chain.map(n => n.choice ? `[${n.choice.toUpperCase()}] ${n.body}` : n.body).join("  →  ");
+  const wildness = Math.min(depth, 7);
+  const flavor = [
+    "", "a stance (yes/no)","an immediate, almost-reasonable consequence",
+    "a personal or social fallout","a community/career-scale escalation",
+    "a societal or national-scale crisis","a global, world-shaking event",
+    "a cosmic, universe- or dimension-altering finale"
+  ][wildness];
+
+  const system =
+    "You write THE OVERTHINKER: a comic anxiety-spiral generator. " +
+    "Given a dilemma and the path of choices so far, you continue the spiral with EXACTLY 3 short, distinct branches. " +
+    "Each branch escalates in absurdity with depth: early branches are mundane and relatable, deeper ones become unhinged, ending in cosmic/dimensional catastrophe. " +
+    "Tone: dry, deadpan, funny, surreal. Keep each branch under 12 words. Make them clearly follow from the previous choice. " +
+    "Respond with ONLY a JSON array of 3 strings. No preamble, no markdown, no keys.";
+
+  const user =
+    `Dilemma: "${State.dilemma}"\n` +
+    `Spiral so far: ${path}\n` +
+    `Current depth: ${depth} (escalation level: ${flavor}).\n` +
+    `Write the next 3 branches as a JSON array of 3 short strings.`;
+
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-api-key": settings.key,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+    },
+    body: JSON.stringify({
+      model: settings.model,
+      max_tokens: 400,
+      system,
+      messages: [{ role: "user", content: user }],
+    }),
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { const e = await res.json(); msg = e.error?.message || msg; } catch {}
+    throw new Error(msg);
+  }
+  const data = await res.json();
+  const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
+  const arr = extractArray(text);
+  if (!arr || arr.length < 1) throw new Error("Could not parse AI response");
+  while (arr.length < 3) arr.push(rnd(tierFor(depth))(State.dilemma, node.did));
+  return arr.slice(0, 3).map(x => String(x).trim());
+}
+
+function extractArray(text) {
+  try { return JSON.parse(text); } catch {}
+  const m = text.match(/\[[\s\S]*\]/);
+  if (m) { try { return JSON.parse(m[0]); } catch {} }
+  // last resort: split lines
+  const lines = text.split("\n").map(l => l.replace(/^[\s\-\*\d."]+|["]+$/g, "").trim()).filter(Boolean);
+  return lines.length ? lines : null;
+}
+
+/* --------------------------- Node model ---------------------------- */
+function makeNode({ body, depth, parentId, choice = null, did = false, root = false }) {
+  const id = "n" + (State.seq++);
+  const node = { id, body, depth, parentId, choice, did, root, children: [], expanded: false, loading: false, x: 0, y: 0 };
+  State.nodes.set(id, node);
+  if (parentId) State.nodes.get(parentId).children.push(id);
+  State.maxDepth = Math.max(State.maxDepth, depth);
+  return node;
+}
+
+function startSpiral(q) {
+  State.nodes.clear(); State.seq = 0; State.maxDepth = 0;
+  State.dilemma = subjectOf(q);
+  const root = makeNode({ body: q.trim().replace(/\s+/g," "), depth: 0, parentId: null, root: true });
+  State.rootId = root.id;
+  document.getElementById("hint").style.display = "none";
+  document.getElementById("meter").style.display = "block";
+  document.getElementById("stopbtn").style.display = "block";
+  layout(); render(); updateMeter();
+  centerOn(root, true);
+}
+
+// First expansion of root => Yes / No. Others => 3 escalating branches.
+async function expand(node) {
+  if (node.expanded || node.loading) return;
+
+  if (node.root && node.children.length === 0) {
+    // YES / NO split
+    const yes = makeNode({ body: yesNoLine(true),  depth: 1, parentId: node.id, choice: "yes", did: true });
+    const no  = makeNode({ body: yesNoLine(false), depth: 1, parentId: node.id, choice: "no",  did: false });
+    node.expanded = true;
+    layout(); render(); updateMeter();
+    centerOn(node, false);
+    return;
+  }
+
+  node.loading = true; render();
+  let lines;
+  try {
+    lines = (settings.ai && settings.key) ? await aiBranches(node) : proceduralBranches(node);
+  } catch (err) {
+    toast("AI hiccup — using local brain. (" + err.message + ")");
+    lines = proceduralBranches(node);
+  }
+  node.loading = false;
+  lines.forEach(line => makeNode({ body: line, depth: node.depth + 1, parentId: node.id, did: node.did }));
+  node.expanded = true;
+  layout(); render(); updateMeter();
+  centerOn(node, false);
+}
+
+function yesNoLine(did) {
+  const s = State.dilemma;
+  return did ? pick(`Yes. You ${s}.`, `Sure — you ${s}. Bold.`, `You do it. You ${s}.`)
+             : pick(`No. You don't.`, `You chicken out.`, `You wait. Forever, probably.`);
+}
+
+/* --------------------------- Tree layout --------------------------- */
+// Simple tidy layout: leaves get sequential x, parents center over kids.
+function layout() {
+  const root = State.nodes.get(State.rootId);
+  if (!root) return;
+  let cursor = 0;
+  const slot = NODE_W + HGAP;
+  (function place(node) {
+    if (node.children.length === 0) {
+      node.x = cursor * slot; cursor++;
+    } else {
+      node.children.forEach(cid => place(State.nodes.get(cid)));
+      const first = State.nodes.get(node.children[0]);
+      const last = State.nodes.get(node.children[node.children.length - 1]);
+      node.x = (first.x + last.x) / 2;
+    }
+    node.y = node.depth * VGAP;
+  })(root);
+}
+
+/* ----------------------------- Render ------------------------------ */
+const elNodes = document.getElementById("nodes");
+const elEdges = document.getElementById("edgegroup");
+
+function render() {
+  // bounding box
+  let minX = Infinity, maxX = -Infinity, maxY = 0;
+  State.nodes.forEach(n => { minX = Math.min(minX, n.x); maxX = Math.max(maxX, n.x); maxY = Math.max(maxY, n.y); });
+  const padX = 140, padTop = 90, padBottom = 90;
+  const offX = -minX + padX;
+
+  // edges
+  let paths = "";
+  State.nodes.forEach(n => {
+    n.children.forEach(cid => {
+      const c = State.nodes.get(cid);
+      const x1 = n.x + offX, y1 = n.y + padTop, x2 = c.x + offX, y2 = c.y + padTop;
+      const my = (y1 + y2) / 2;
+      paths += `<path d="M ${x1} ${y1+26} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2-26}" class="d${Math.min(c.depth,7)}"/>`;
+    });
+  });
+  elEdges.innerHTML = paths;
+  const W = (maxX - minX) + padX * 2, H = maxY + padTop + padBottom;
+  const svg = document.getElementById("edges");
+  svg.setAttribute("width", W); svg.setAttribute("height", H);
+  document.getElementById("world").style.width = W + "px";
+  document.getElementById("world").style.height = H + "px";
+
+  // nodes
+  let html = "";
+  State.nodes.forEach(n => {
+    const cls = ["node", "d" + Math.min(n.depth, 7)];
+    if (n.root) cls.push("root");
+    if (n.loading) cls.push("loading");
+    else if (!n.expanded) cls.push("expandable");
+    else if (n.children.length === 0) cls.push("dead");
+    const left = n.x + offX, top = n.y + padTop;
+    const tag = n.root ? `<div class="tag">your dilemma</div>` : "";
+    const choice = n.choice ? `<span class="choice ${n.choice}">${n.choice}</span><br>` : "";
+    html += `<div class="${cls.join(" ")}" style="left:${left}px;top:${top}px" data-id="${n.id}">${tag}${choice}<div class="body">${escapeHtml(n.body)}</div></div>`;
+  });
+  elNodes.innerHTML = html;
+}
+
+function escapeHtml(s){ return s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+/* ----------------------------- Meter ------------------------------- */
+const METER_LABELS = ["Calm","Calm","Mild concern","Spiraling","Unwell","Catastrophizing","Cosmic dread","Transcendent"];
+function updateMeter() {
+  const d = Math.min(State.maxDepth, 7);
+  document.getElementById("meterval").textContent = METER_LABELS[d];
+  document.getElementById("meterfill").style.width = (d / 7 * 100) + "%";
+}
+
+/* --------------------------- Pan & zoom ---------------------------- */
+const stage = document.getElementById("stage");
+const world = document.getElementById("world");
+function applyView() {
+  const v = State.view;
+  world.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.scale})`;
+}
+function centerOn(node, instant) {
+  // center the given node (and a bit of its children) in viewport
+  render(); // ensure layout offsets current
+  const minX = Math.min(...[...State.nodes.values()].map(n => n.x));
+  const offX = -minX + 140;
+  const targetX = node.x + offX;
+  const targetY = node.y + 90 + (node.expanded ? VGAP * 0.6 : 0);
+  const v = State.view;
+  const nx = window.innerWidth / 2 - targetX * v.scale;
+  const ny = window.innerHeight * 0.42 - targetY * v.scale;
+  if (instant) { v.x = nx; v.y = ny; applyView(); }
+  else { animateView(nx, ny, v.scale); }
+}
+function animateView(tx, ty, ts) {
+  const v = State.view, sx = v.x, sy = v.y, ss = v.scale;
+  const t0 = performance.now(), dur = 420;
+  (function step(t){
+    const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    v.x = sx + (tx - sx) * e; v.y = sy + (ty - sy) * e; v.scale = ss + (ts - ss) * e;
+    applyView();
+    if (k < 1) requestAnimationFrame(step);
+  })(t0);
+}
+
+// pointer-based pan + pinch zoom
+let pointers = new Map(), panStart = null, pinchStart = null, moved = false;
+stage.addEventListener("pointerdown", e => {
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  moved = false;
+  if (pointers.size === 1) { panStart = { x: e.clientX, y: e.clientY, vx: State.view.x, vy: State.view.y }; stage.classList.add("dragging"); }
+  else if (pointers.size === 2) { pinchStart = pinchInfo(); }
+});
+stage.addEventListener("pointermove", e => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1 && panStart) {
+    const dx = e.clientX - panStart.x, dy = e.clientY - panStart.y;
+    if (Math.abs(dx) + Math.abs(dy) > 5) moved = true;
+    State.view.x = panStart.vx + dx; State.view.y = panStart.vy + dy; applyView();
+  } else if (pointers.size === 2 && pinchStart) {
+    moved = true;
+    const now = pinchInfo();
+    let ns = pinchStart.vs * (now.dist / pinchStart.dist);
+    ns = Math.max(0.3, Math.min(2.2, ns));
+    // zoom around midpoint
+    const mx = now.mx, my = now.my;
+    State.view.x = mx - (pinchStart.wx) * ns;
+    State.view.y = my - (pinchStart.wy) * ns;
+    State.view.scale = ns; applyView();
+  }
+});
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0) { panStart = null; stage.classList.remove("dragging"); }
+  if (pointers.size < 2) pinchStart = null;
+}
+stage.addEventListener("pointerup", endPointer);
+stage.addEventListener("pointercancel", endPointer);
+function pinchInfo(){
+  const p = [...pointers.values()];
+  const dist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  const mx = (p[0].x + p[1].x)/2, my = (p[0].y + p[1].y)/2;
+  return { dist, mx, my, vs: State.view.scale, wx: (mx - State.view.x)/State.view.scale, wy: (my - State.view.y)/State.view.scale };
+}
+// desktop wheel zoom
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  const v = State.view;
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  let ns = Math.max(0.3, Math.min(2.2, v.scale * factor));
+  const wx = (e.clientX - v.x) / v.scale, wy = (e.clientY - v.y) / v.scale;
+  v.x = e.clientX - wx * ns; v.y = e.clientY - wy * ns; v.scale = ns; applyView();
+}, { passive: false });
+
+// tap a node to expand
+elNodes.addEventListener("click", e => {
+  if (moved) return;
+  const card = e.target.closest(".node");
+  if (!card) return;
+  const node = State.nodes.get(card.dataset.id);
+  if (node) expand(node);
+});
+
+/* ------------------------- STOP SPIRALING -------------------------- */
+const STOP_QUIPS = [
+  "That made it worse.","You can't stop. None of us can.","Nice try. Now it's spreading.",
+  "Pressing it summoned three more thoughts.","The button only fuels the spiral.","Bold of you to assume that helps."
+];
+document.getElementById("stopbtn").addEventListener("click", () => {
+  // find a random unexpanded leaf and spiral it — of course
+  const leaves = [...State.nodes.values()].filter(n => !n.expanded && !n.loading);
+  if (leaves.length === 0) { toast("Nothing left to spiral. You've thought of everything. Terrifying."); return; }
+  const target = rnd(leaves);
+  toast(rnd(STOP_QUIPS));
+  expand(target);
+});
+
+/* ----------------------------- Toast ------------------------------- */
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+/* ---------------------------- Controls ----------------------------- */
+const qEl = document.getElementById("q");
+document.getElementById("go").addEventListener("click", () => {
+  const q = qEl.value.trim();
+  if (!q) { toast("Give me something to worry about first."); return; }
+  startSpiral(q); qEl.blur();
+});
+qEl.addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("go").click(); });
+document.getElementById("recenter").addEventListener("click", () => {
+  if (State.rootId) { State.view.scale = 1; centerOn(State.nodes.get(State.rootId), false); }
+});
+
+/* --------------------------- Settings UI --------------------------- */
+const sheet = document.getElementById("sheet");
+function openSheet() {
+  document.getElementById("aitoggle").checked = settings.ai;
+  document.getElementById("key").value = settings.key;
+  syncAiState();
+  sheet.classList.add("open");
+}
+function closeSheet(){ sheet.classList.remove("open"); }
+function syncAiState(){
+  const on = document.getElementById("aitoggle").checked;
+  const el = document.getElementById("aistate");
+  el.textContent = on ? "on" : "off";
+  el.className = "mode-pill " + (on ? "ai" : "local");
+}
+document.getElementById("settingsbtn").addEventListener("click", openSheet);
+document.getElementById("sheetcancel").addEventListener("click", closeSheet);
+document.getElementById("aitoggle").addEventListener("change", syncAiState);
+sheet.addEventListener("click", e => { if (e.target === sheet) closeSheet(); });
+document.getElementById("sheetsave").addEventListener("click", () => {
+  settings.ai = document.getElementById("aitoggle").checked;
+  settings.key = document.getElementById("key").value.trim();
+  localStorage.setItem("ot_ai", settings.ai ? "1" : "0");
+  localStorage.setItem("ot_key", settings.key);
+  updateModePill();
+  closeSheet();
+  if (settings.ai && !settings.key) toast("AI mode on, but no key yet — add one to enable it.");
+  else if (settings.ai) toast("AI mode enabled. Now we're thinking with power.");
+});
+function updateModePill() {
+  const live = settings.ai && settings.key;
+  document.getElementById("modepill").textContent = live ? "· AI" : "· local";
+}
+
+/* ----------------------------- Boot -------------------------------- */
+updateModePill();
+applyView();
+// gentle starter focus
+window.addEventListener("load", () => setTimeout(() => qEl.focus(), 300));
+</script>
+</body>
+</html>
